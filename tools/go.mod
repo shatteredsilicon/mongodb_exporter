@@ -1,4 +1,4 @@
-module github.com/percona/mongodb_exporter/tools
+module github.com/shatteredsilicon/mongodb_exporter/tools
 
 go 1.26.2
 
