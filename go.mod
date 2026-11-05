@@ -1,6 +1,8 @@
 module github.com/shatteredsilicon/mongodb_exporter
 
-go 1.27.2
+go 1.27.3
+
+godebug multipathtcp=0
 
 require (
 	github.com/AlekSi/pointer v1.2.0
@@ -16,7 +18,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.mongodb.org/mongo-driver v1.17.10
 	go.yaml.in/yaml/v2 v2.4.4
-	golang.org/x/crypto v0.58.0
+	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
 	golang.org/x/sync v0.24.0
 	gopkg.in/ini.v1 v1.67.1
 )
