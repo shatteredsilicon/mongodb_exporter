@@ -79,7 +79,7 @@ func (d *profileCollector) collect(ch chan<- prometheus.Metric) {
 		res, err := client.Database(db).Collection("system.profile").CountDocuments(d.ctx, cmd)
 		if err != nil {
 			logger.Warn("cannot get profile count for database", "database", db, "error", err)
-			break
+			continue
 		}
 		labels["database"] = db
 

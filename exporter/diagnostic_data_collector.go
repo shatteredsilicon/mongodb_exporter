@@ -103,14 +103,16 @@ func (d *diagnosticDataCollector) collect(ch chan<- prometheus.Metric) {
 
 		if m == nil || m["data"] == nil {
 			logger.Error("cannot run getDiagnosticData: response is empty")
+			return
 		}
 
-		var ok bool
-		m, ok = m["data"].(bson.M)
+		data, ok := m["data"].(bson.M)
 		if !ok {
 			err = errors.Wrapf(errUnexpectedDataType, "%T for data field", m["data"])
 			logger.Error("cannot decode getDiagnosticData", "error", err)
+			return
 		}
+		m = data
 
 		logger.Debug("getDiagnosticData result")
 		debugResult(logger, m)
@@ -200,8 +202,8 @@ func (d *diagnosticDataCollector) getSecurityMetricFromLineOptions(client *mongo
 }
 
 func (d *diagnosticDataCollector) retrieveSecurityEncryptionMetric(securityOptions bson.M) (prometheus.Metric, error) {
-	_, ok := securityOptions["enableEncryption"]
-	if !ok {
+	enabled, ok := securityOptions["enableEncryption"].(bool)
+	if !ok || !enabled {
 		return nil, nil
 	}
 

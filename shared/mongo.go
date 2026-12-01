@@ -26,6 +26,6 @@ type BuildInfo struct {
 // getBuildInfo retrieves the version and other details about the
 // running MongoDB server.
 func getBuildInfo(ctx context.Context, client *mongo.Client) (info BuildInfo, err error) {
-	err = client.Database("admin").RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&info)
+	err = client.Database("admin").RunCommand(ctx, bson.D{{Key: "buildInfo", Value: 1}}).Decode(&info)
 	return
 }

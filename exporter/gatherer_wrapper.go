@@ -16,6 +16,8 @@
 package exporter
 
 import (
+	"sort"
+
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	io_prometheus_client "github.com/prometheus/client_model/go"
@@ -38,21 +40,31 @@ func NewGathererWrapper(gs prometheus.Gatherer, labels prometheus.Labels) *Gathe
 // Gather implements prometheus.Gatherer interface.
 func (g *GathererWrapped) Gather() ([]*io_prometheus_client.MetricFamily, error) {
 	metrics, err := g.originalGatherer.Gather()
-	if err != nil {
+	if err != nil && len(metrics) == 0 {
 		return nil, errors.Wrap(err, "failed to gather metrics")
 	}
 
+	keys := make([]string, 0, len(g.labels))
+	for k := range g.labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	for _, metric := range metrics {
 		for _, m := range metric.GetMetric() {
-			for k, v := range g.labels {
-				v := v
+			for _, k := range keys {
 				k := k
+				v := g.labels[k]
 				m.Label = append(m.Label, &io_prometheus_client.LabelPair{
 					Name:  &k,
 					Value: &v,
 				})
 			}
 		}
+	}
+
+	if err != nil {
+		return metrics, errors.Wrap(err, "failed to gather metrics")
 	}
 
 	return metrics, nil

@@ -1,4 +1,3 @@
-.PHONY: all build clean default help init test format check-license release-dry-run
 default: help
 
 GO_TEST_PATH ?= ./...
@@ -68,52 +67,10 @@ endef
 env:
 	@echo $(TEST_ENV) | tr ' ' '\n' >.env
 
-init:                       ## Install linters
-	cd tools && go generate -x -tags=tools
-
-build:                      ## Build exporter binary using plain go build.
-	CGO_ENABLED=0 go build -ldflags="$(GO_BUILD_LDFLAGS)"  -o $(PMM_RELEASE_PATH)/mongodb_exporter
-
-docker-build: build
-	docker build -t ${NAME}:${IMAGE_TAG} --build-arg BIN_DIR=$(PMM_RELEASE_PATH) .
-
 build-gssapi:                      ## Build exporter binary with GSSAPI support (requires CGO enabled).
 	CGO_ENABLED=1 go build -ldflags="$(GO_BUILD_LDFLAGS)" -tags gssapi  -o $(PMM_RELEASE_PATH)/mongodb_exporter
 
-release:                      ## Build the binaries using goreleaser
-	docker run --rm --privileged \
-		-v ${PWD}:/go/src/github.com/user/repo \
-		-v /var/run/docker.sock:/var/run/docker.sock \
-		-w /go/src/github.com/user/repo \
-		goreleaser/goreleaser release --snapshot --skip=publish --clean
-
-release-dry-run:             ## Build cross-platform binaries locally without publishing
-	@echo "Building cross-platform binaries with GoReleaser..."
-	@if command -v goreleaser >/dev/null 2>&1; then \
-		goreleaser build --snapshot --clean; \
-	else \
-		echo "GoReleaser not found. Installing via Docker..."; \
-		docker run --rm --privileged \
-			-v ${PWD}:/go/src/github.com/percona/mongodb_exporter \
-			-v /var/run/docker.sock:/var/run/docker.sock \
-			-w /go/src/github.com/percona/mongodb_exporter \
-			goreleaser/goreleaser build --snapshot --clean; \
-	fi
-	@find build -name mongodb_exporter -type f | sort
-
-
 FILES = $(shell find . -type f -name '*.go' -not -path "./vendor/*")
-
-format:                     ## Format source code
-	go mod tidy
-	go tool gofumpt -l -w $(FILES)
-	go tool gci write --section Standard --section Default --section "Prefix(github.com/percona/mongodb_exporter)" .
-
-check:                      ## Run checks/linters
-	bin/golangci-lint run
-
-check-license:              ## Check license in headers
-	@go run .github/check-license.go
 
 help:                       ## Display this help message
 	@echo "Please use \`make <target>\` where <target> is one of:"
@@ -128,11 +85,3 @@ test-race: env              ## Run all tests with race flag
 
 test-cover: env              ## Run tests and collect cross-package coverage information
 	go test -tags gssapi -race -timeout 5m -coverprofile=cover.out -covermode=atomic -coverpkg=./... ./...
-
-test-cluster: env           ## Starts MongoDB test cluster. Use env var TEST_MONGODB_IMAGE to set flavor and version. Example: TEST_MONGODB_IMAGE=mongo:3.6 make test-cluster
-	docker compose up --build -d
-	./test-setup/scripts/init-psmdb-kerberos.sh
-	./test-setup/scripts/init-pbm.sh
-
-test-cluster-clean: env     ## Stops MongoDB test cluster.
-	docker compose down --remove-orphans --volumes --rmi local

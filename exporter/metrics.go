@@ -356,14 +356,15 @@ func makeMetricsWithHistograms(prefix string, m bson.M, labels map[string]string
 // and each member is represented by a map[string]any.
 func processSlice(prefix string, v []any, commonLabels map[string]string, compatibleMode, includeHistograms bool) []prometheus.Metric {
 	metrics := make([]prometheus.Metric, 0)
-	labels := make(map[string]string)
-	maps.Copy(labels, commonLabels)
 
 	for _, item := range v {
 		s, ok := asMetricMap(item)
 		if !ok {
 			continue
 		}
+
+		labels := make(map[string]string, len(commonLabels)+2)
+		maps.Copy(labels, commonLabels)
 
 		// use the replicaset or server name as a label
 		if name, ok := s["name"].(string); ok {

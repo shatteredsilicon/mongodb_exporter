@@ -19,23 +19,38 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/shatteredsilicon/mongodb_exporter/internal/redact"
 )
 
 func RedactMongoUri(uri string) string {
-	if strings.HasPrefix(uri, "mongodb://") && strings.Contains(uri, "@") {
-		opts := options.Client().ApplyURI(uri)
-		if err := opts.Validate(); err != nil {
-			slog.Error(fmt.Sprintf("Cannot parse mongodb server url: %s", err))
-			return "unknown/error"
+	var scheme string
+	switch {
+	case strings.HasPrefix(uri, "mongodb://"):
+		scheme = "mongodb://"
+	case strings.HasPrefix(uri, "mongodb+srv://"):
+		scheme = "mongodb+srv://"
+	default:
+		return uri
+	}
+
+	if strings.Contains(uri, "@") {
+		parsed, err := url.Parse(uri)
+		if err != nil {
+			return redact.MongoURI(uri)
 		}
-		if opts.Auth.Username != "" && opts.Auth.Password != "" {
-			return "mongodb://****:****@" + strings.Join(opts.Hosts, ",")
+		if parsed.User != nil {
+			_, hasPassword := parsed.User.Password()
+			if parsed.User.Username() != "" && hasPassword {
+				return scheme + "****:****@" + parsed.Host
+			}
 		}
 	}
 	return uri
@@ -78,7 +93,7 @@ func MongoClientNodeType(ctx context.Context, client *mongo.Client) (string, err
 		Hosts   interface{} `bson:"hosts"`
 		Msg     string      `bson:"msg"`
 	}{}
-	err := client.Database("admin").RunCommand(ctx, bson.D{{"isMaster", 1}}).Decode(&masterDoc)
+	err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "isMaster", Value: 1}}).Decode(&masterDoc)
 	if err != nil {
 		slog.Error(fmt.Sprintf("Got unknown node type: %s", err))
 		return "unknown", err

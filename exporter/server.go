@@ -122,7 +122,11 @@ func OverallTargetsHandler(exporters []*Exporter, logger *slog.Logger) http.Hand
 		filters := r.URL.Query()["collect[]"]
 
 		for _, e := range exporters {
-			ctx, cancel := context.WithTimeout(r.Context(), time.Duration(seconds)*time.Second)
+			timeoutSeconds := seconds
+			if adjusted := seconds - e.opts.TimeoutOffset; adjusted > 0 {
+				timeoutSeconds = adjusted
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSeconds)*time.Second)
 			defer cancel()
 
 			requestOpts := GetRequestOpts(filters, e.opts)

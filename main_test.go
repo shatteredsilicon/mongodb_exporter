@@ -20,9 +20,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/kong"
 	"github.com/foxcpp/go-mockdns"
 	"github.com/prometheus/common/promslog"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/ini.v1"
 
 	"github.com/shatteredsilicon/mongodb_exporter/internal/tu"
 )
@@ -276,4 +279,50 @@ func TestBuildURI(t *testing.T) {
 			assert.Equal(t, tc.expect, newURI)
 		})
 	}
+}
+
+func TestOverrideFlags(t *testing.T) {
+	t.Parallel()
+
+	iniContent := `
+[mongodb]
+disable-hostname-validation = 1
+connect-timeout-ms = 2500
+
+[collector]
+dbstats = true
+`
+	cfg, err := ini.Load([]byte(iniContent))
+	require.NoError(t, err)
+
+	var opts GlobalFlags
+	parser, err := kong.New(&opts)
+	require.NoError(t, err)
+	ctx, err := parser.Parse([]string{})
+	require.NoError(t, err)
+
+	overrideFlags(ctx, cfg)
+
+	assert.True(t, opts.TLSDisableHostnameValidation)
+	assert.Equal(t, 2500, opts.ConnectTimeoutMS)
+	assert.True(t, opts.EnableDBStats)
+
+	t.Run("primary key takes precedence over alias in INI", func(t *testing.T) {
+		iniBoth := `
+[mongodb]
+tls-disable-hostname-validation = 0
+disable-hostname-validation = 1
+`
+		cfgBoth, err := ini.Load([]byte(iniBoth))
+		require.NoError(t, err)
+
+		var optsBoth GlobalFlags
+		p, err := kong.New(&optsBoth)
+		require.NoError(t, err)
+		c, err := p.Parse([]string{})
+		require.NoError(t, err)
+
+		overrideFlags(c, cfgBoth)
+		assert.False(t, optsBoth.TLSDisableHostnameValidation)
+	})
 }

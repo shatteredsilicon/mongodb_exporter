@@ -17,66 +17,6 @@ Currently, these metric sources are implemented:
 
 The exporter works with Percona Server for MongoDB and MongoDB Community or Enterprise Edition versions 6.0 and newer. Older versions might also work but are not tested anymore.
 
-## Info on Percona MongoDB exporter versions
-
-The old 0.1x.y version (ex `master` branch) has been moved to the `release-0.1x` branch.
-
-A flag, `--compatible-mode`, which exposes metrics with 0.1x compatible metric
-names has been implemented which simplifies migration from the old version to
-the current version.
-
-### Build the exporter
-The build process uses the dockerized version of goreleaser so you don't need to install Go.
-Just run `make release` and the new binaries will be generated under the build directory.
-```
-build
-├── config.yaml
-├── mongodb_exporter_7c73946_checksums.txt
-├── mongodb_exporter-7c73946.darwin-amd64.tar.gz
-├── mongodb_exporter-7c73946.darwin-arm64.tar.gz
-├── mongodb_exporter-7c73946.linux-amd64.tar.gz
-├── mongodb_exporter-7c73946.linux-arm64.tar.gz
-├── mongodb_exporter-7c73946.linux-arm.tar.gz
-├── mongodb_exporter-7c73946.linux-64-bit.deb
-├── mongodb_exporter-7c73946.linux-64-bit.rpm
-├── mongodb_exporter-7c73946.linux-arm64.deb
-├── mongodb_exporter-7c73946.linux-arm64.rpm
-├── mongodb_exporter-7c73946.linux-arm.deb
-├── mongodb_exporter-7c73946.linux-arm.rpm
-├── mongodb_exporter_darwin_amd64_v1
-│   └── mongodb_exporter    <--- macOS Intel binary
-├── mongodb_exporter_darwin_arm64_v8.0
-│   └── mongodb_exporter    <--- macOS Apple silicon binary
-├── mongodb_exporter_linux_amd64_v1
-│   └── mongodb_exporter    <--- Linux x86_64 binary
-├── mongodb_exporter_linux_arm64_v8.0
-│   └── mongodb_exporter    <--- Linux arm64 binary
-└── mongodb_exporter_linux_arm_7
-    └── mongodb_exporter    <--- Linux armv7 binary
-```
-`7c73946` is the short commit hash — snapshot builds are versioned by commit.
-
-### Running the exporter
-If you built the exporter using the method mentioned in the previous section, the generated binaries are in `build/mongodb_exporter_linux_amd64_v1/mongodb_exporter` or `build/mongodb_exporter_darwin_arm64_v8.0/mongodb_exporter`
-
-#### Docker
-Images are published to the [official percona repository](https://hub.docker.com/r/percona/mongodb_exporter) on Docker Hub
-and to [GHCR](https://github.com/percona/mongodb_exporter/pkgs/container/mongodb_exporter). Both carry the same tags and are
-multi-architecture, covering `linux/amd64` and `linux/arm64`, so a single tag works on either platform.
-
-##### Examples
-
-```sh
-# with podman
-podman run -d -p 9216:9216 percona/mongodb_exporter:0.53 --mongodb.uri=mongodb://127.0.0.1:17001
-
-# with docker
-docker run -d -p 9216:9216 percona/mongodb_exporter:0.53 --mongodb.uri=mongodb://127.0.0.1:17001
-
-# from GHCR instead of Docker Hub
-docker run -d -p 9216:9216 ghcr.io/percona/mongodb_exporter:0.53 --mongodb.uri=mongodb://127.0.0.1:17001
-```
-
 ### Permissions
 Connecting user should have sufficient rights to query needed stats:
 

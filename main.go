@@ -57,8 +57,8 @@ type GlobalFlags struct {
 	GlobalConnPool        bool     `help:"Use global connection pool instead of creating new pool for each http request." name:"mongodb.global-conn-pool"                                                                                                                negatable:""`
 	DirectConnect         bool     `default:"true"                                                                        help:"Whether or not a direct connect should be made. Direct connections are not valid if multiple hosts are specified or an SRV URI is used." name:"mongodb.direct-connect"                                                                              negatable:""`
 	WebListenAddress      string   `default:":9216"                                                                       help:"Address to listen on for web interface and telemetry"                                                                                    name:"web.listen-address"`
-	WebTelemetryPath      string   `default:"/metrics"                                                                    help:"Metrics expose path"                                                                                                                     name:"web.telemetry-path"`
-	TLSConfigPath         string   `default:"/opt/ss/ssm-client/mongodb_exporter.yml"                                     help:"Path to the file having Prometheus TLS config for basic auth"                                                                            name:"web.config"`
+	WebTelemetryPath      string   `default:"/metrics"                                                                    help:"Metrics expose path"                                                                                                                     name:"web.telemetry-path"                                                                                  aliases:"web.metrics-path"`
+	TLSConfigPath         string   `default:"/opt/ss/ssm-client/mongodb_exporter.yml"                                     help:"Path to the file having Prometheus TLS config for basic auth"                                                                            name:"web.config"                                                                                          aliases:"web.config.file"`
 	TimeoutOffset         int      `default:"1"                                                                           help:"Offset to subtract from the request timeout in seconds"                                                                                  name:"web.timeout-offset"`
 	LogLevel              string   `default:"error"                                                                       enum:"debug,info,warn,error,fatal"                                                                                                             help:"Only log messages with the given severity or above. Valid levels: [debug, info, warn, error, fatal]" name:"log.level"`
 	ConnectTimeoutMS      int      `default:"5000"                                                                        help:"Connection timeout in milliseconds"                                                                                                      name:"mongodb.connect-timeout-ms"`
@@ -68,12 +68,12 @@ type GlobalFlags struct {
 	EnableDiagnosticDataHistograms bool `help:"Enable collecting histogram bucket metrics from getDiagnosticData"  name:"collector.diagnosticdata-histograms"`
 	EnableReplicasetStatus         bool `help:"Enable collecting metrics from replSetGetStatus"                    name:"collector.replicasetstatus"`
 	EnableReplicasetConfig         bool `help:"Enable collecting metrics from replSetGetConfig"                    name:"collector.replicasetconfig"`
-	EnableDBStats                  bool `help:"Enable collecting metrics from dbStats"                             name:"collector.dbstats"`
+	EnableDBStats                  bool `help:"Enable collecting metrics from dbStats"                             name:"collector.dbstats"                                                     aliases:"collect.database"`
 	EnableDBStatsFreeStorage       bool `help:"Enable collecting free space metrics from dbStats"                  name:"collector.dbstatsfreestorage"`
-	EnableTopMetrics               bool `help:"Enable collecting metrics from top admin command"                   name:"collector.topmetrics"`
+	EnableTopMetrics               bool `help:"Enable collecting metrics from top admin command"                   name:"collector.topmetrics"                                                  aliases:"collect.topmetrics"`
 	EnableCurrentopMetrics         bool `help:"Enable collecting metrics currentop admin command"                  name:"collector.currentopmetrics"`
-	EnableIndexStats               bool `help:"Enable collecting metrics from $indexStats"                         name:"collector.indexstats"`
-	EnableCollStats                bool `help:"Enable collecting metrics from $collStats"                          name:"collector.collstats"`
+	EnableIndexStats               bool `help:"Enable collecting metrics from $indexStats"                         name:"collector.indexstats"                                                  aliases:"collect.indexusage"`
+	EnableCollStats                bool `help:"Enable collecting metrics from $collStats"                          name:"collector.collstats"                                                   aliases:"collect.collection"`
 	EnableProfile                  bool `help:"Enable collecting metrics from profile"                             name:"collector.profile"`
 	EnableFCV                      bool `help:"Enable Feature Compatibility Version collector"                     name:"collector.fcv"`
 	EnableShards                   bool `help:"Enable collecting metrics from sharded Mongo clusters about chunks" name:"collector.shards"`
@@ -97,7 +97,7 @@ type GlobalFlags struct {
 	TLSCert                      string `name:"mongodb.tls-cert" help:"Path to PEM file that contains the certificate."`
 	TLSPrivateKey                string `name:"mongodb.tls-private-key" help:"Path to PEM file that contains the decrypted private key."`
 	TLSCA                        string `name:"mongodb.tls-ca" help:"Path to PEM file that contains the trusted CAs."`
-	TLSDisableHostnameValidation bool   `name:"mongodb.tls-disable-hostname-validation" help:"Disable hostname validation."`
+	TLSDisableHostnameValidation bool   `name:"mongodb.tls-disable-hostname-validation" help:"Disable hostname validation."              aliases:"mongodb.disable-hostname-validation"`
 
 	WebAuthFile        string   `name:"web.auth-file" help:"Path to YAML file with server_user, server_password keys for HTTP Basic authentication."`
 	WebTLSMinVersion   string   `name:"web.tls-min-version" help:"Minimum TLS version that is acceptable."`
@@ -148,6 +148,10 @@ func main() {
 		Level: logLevel,
 	})
 
+	if len(opts.URI) == 0 {
+		ctx.Fatalf("No MongoDB hosts were specified. You must specify the host(s) with the --mongodb.uri command argument or the MONGODB_URI environment variable")
+	}
+
 	if opts.Test {
 		URIs := parseURIList(opts.URI, logger, opts.SplitCluster)
 		buildInfos := make([][]byte, len(URIs))
@@ -155,13 +159,9 @@ func main() {
 			exporterOpts := buildExporterOpts(opts, URIs[serverIdx], logger)
 			client, err := exporter.Connect(context.Background(), exporterOpts)
 			if err != nil {
-				ctx.Fatalf("Can't connect to MongoDB: %s", err.Error())
-			} else {
-				buildInfos[serverIdx], err = shared.TestConnection(context.Background(), client)
-				if err != nil {
-					ctx.Fatalf("Failed to test the connection: %s", err.Error())
-				}
+				ctx.Fatalf("Can't connect to MongoDB: %s", redact.Error(err))
 			}
+			buildInfos[serverIdx], err = shared.TestConnection(context.Background(), client)
 			client.Disconnect(context.Background())
 		}
 		if len(buildInfos) > 0 {
@@ -177,12 +177,8 @@ func main() {
 		opts.WebTelemetryPath = "/"
 	}
 
-	if len(opts.URI) == 0 {
-		ctx.Fatalf("No MongoDB hosts were specified. You must specify the host(s) with the --mongodb.uri command argument or the MONGODB_URI environment variable")
-	}
-
 	if opts.TLSConfigPath == "" {
-		ctx.Fatalf("Use web.config.file flag/config to tell the location of prometheus web file")
+		ctx.Fatalf("Use web.config flag/config to tell the location of prometheus web file")
 	}
 
 	var authC authConfig
@@ -275,90 +271,7 @@ func main() {
 }
 
 func buildExporter(opts GlobalFlags, uri string, log *slog.Logger) *exporter.Exporter {
-	uri = buildURI(uri, opts.User, opts.Password)
-	log.Debug("Connection URI", "uri", redact.MongoURI(uri))
-
-	uriParsed, _ := url.Parse(uri)
-	var nodeName string
-	switch {
-	case uriParsed == nil:
-		nodeName = ""
-	case uriParsed.Port() != "":
-		nodeName = net.JoinHostPort(uriParsed.Hostname(), uriParsed.Port())
-	default:
-		nodeName = uriParsed.Host
-	}
-
-	collStatsNamespaces := []string{}
-	if opts.CollStatsNamespaces != "" {
-		collStatsNamespaces = strings.Split(opts.CollStatsNamespaces, ",")
-	}
-	indexStatsCollections := []string{}
-	if opts.IndexStatsCollections != "" {
-		indexStatsCollections = strings.Split(opts.IndexStatsCollections, ",")
-	}
-
-	var tlsConfig *tls.Config
-	if opts.TLS {
-		tlsConfig = &tls.Config{
-			InsecureSkipVerify: opts.TLSDisableHostnameValidation,
-		}
-		if len(opts.TLSCA) > 0 {
-			ca, err := shared.LoadCaFrom(opts.TLSCA)
-			if err != nil {
-				log.Error(fmt.Sprintf("Couldn't load client CAs from %s. Got: %s", opts.TLSCA, err))
-				os.Exit(1)
-			}
-			tlsConfig.RootCAs = ca
-		}
-		if len(opts.TLSCert) > 0 {
-			certificates, err := shared.LoadKeyPairFrom(opts.TLSCert, opts.TLSPrivateKey)
-			if err != nil {
-				log.Error(fmt.Sprintf("Cannot load key pair from '%s' and '%s' to connect to server '%s'. Got: %v", opts.TLSCert, opts.TLSPrivateKey, shared.RedactMongoUri(uri), err))
-				os.Exit(1)
-			}
-			tlsConfig.Certificates = []tls.Certificate{certificates}
-		}
-	}
-
-	exporterOpts := &exporter.Opts{
-		CollStatsNamespaces:   collStatsNamespaces,
-		CompatibleMode:        opts.CompatibleMode,
-		DiscoveringMode:       opts.DiscoveringMode,
-		IndexStatsCollections: indexStatsCollections,
-		Logger:                log,
-		URI:                   uri,
-		NodeName:              nodeName,
-		GlobalConnPool:        opts.GlobalConnPool,
-		DirectConnect:         opts.DirectConnect,
-		ConnectTimeoutMS:      opts.ConnectTimeoutMS,
-		TimeoutOffset:         opts.TimeoutOffset,
-
-		DisableDefaultRegistry:         !opts.EnableExporterMetrics,
-		EnableDiagnosticData:           opts.EnableDiagnosticData,
-		EnableDiagnosticDataHistograms: opts.EnableDiagnosticDataHistograms,
-		EnableReplicasetStatus:         opts.EnableReplicasetStatus,
-		EnableReplicasetConfig:         opts.EnableReplicasetConfig,
-		EnableCurrentopMetrics:         opts.EnableCurrentopMetrics,
-		EnableTopMetrics:               opts.EnableTopMetrics,
-		EnableDBStats:                  opts.EnableDBStats,
-		EnableDBStatsFreeStorage:       opts.EnableDBStatsFreeStorage,
-		EnableIndexStats:               opts.EnableIndexStats,
-		EnableCollStats:                opts.EnableCollStats,
-		EnableProfile:                  opts.EnableProfile,
-		EnableShards:                   opts.EnableShards,
-		EnableFCV:                      opts.EnableFCV,
-		EnablePBMMetrics:               opts.EnablePBM,
-
-		EnableOverrideDescendingIndex: opts.EnableOverrideDescendingIndex,
-
-		CollStatsLimit:         opts.CollStatsLimit,
-		CollStatsEnableDetails: opts.CollStatsEnableDetails,
-		CollectAll:             opts.CollectAll,
-		ProfileTimeTS:          opts.ProfileTimeTS,
-		CurrentOpSlowTime:      opts.CurrentOpSlowTime,
-	}
-
+	exporterOpts := buildExporterOpts(opts, uri, log)
 	return exporter.New(exporterOpts)
 }
 
@@ -482,6 +395,7 @@ func buildURI(uri string, user string, password string) string {
 
 func buildExporterOpts(opts GlobalFlags, uri string, log *slog.Logger) *exporter.Opts {
 	uri = buildURI(uri, opts.User, opts.Password)
+	log.Debug("Connection URI", "uri", redact.MongoURI(uri))
 
 	uriParsed, _ := url.Parse(uri)
 	var nodeName string
@@ -519,7 +433,7 @@ func buildExporterOpts(opts GlobalFlags, uri string, log *slog.Logger) *exporter
 		if len(opts.TLSCert) > 0 {
 			certificates, err := shared.LoadKeyPairFrom(opts.TLSCert, opts.TLSPrivateKey)
 			if err != nil {
-				log.Error(fmt.Sprintf("Cannot load key pair from '%s' and '%s' to connect to server '%s'. Got: %v", opts.TLSCert, opts.TLSPrivateKey, shared.RedactMongoUri(uri), err))
+				log.Error(fmt.Sprintf("Cannot load key pair from '%s' and '%s' to connect to server '%s'. Got: %v", opts.TLSCert, opts.TLSPrivateKey, redact.MongoURI(uri), err))
 				os.Exit(1)
 			}
 			tlsConfig.Certificates = []tls.Certificate{certificates}
@@ -537,22 +451,24 @@ func buildExporterOpts(opts GlobalFlags, uri string, log *slog.Logger) *exporter
 		GlobalConnPool:        opts.GlobalConnPool,
 		DirectConnect:         opts.DirectConnect,
 		ConnectTimeoutMS:      opts.ConnectTimeoutMS,
+		TimeoutOffset:         opts.TimeoutOffset,
 		TLSConfig:             tlsConfig,
 
-		DisableDefaultRegistry:   !opts.EnableExporterMetrics,
-		EnableDiagnosticData:     opts.EnableDiagnosticData,
-		EnableReplicasetStatus:   opts.EnableReplicasetStatus,
-		EnableReplicasetConfig:   opts.EnableReplicasetConfig,
-		EnableCurrentopMetrics:   opts.EnableCurrentopMetrics,
-		EnableTopMetrics:         opts.EnableTopMetrics,
-		EnableDBStats:            opts.EnableDBStats,
-		EnableDBStatsFreeStorage: opts.EnableDBStatsFreeStorage,
-		EnableIndexStats:         opts.EnableIndexStats,
-		EnableCollStats:          opts.EnableCollStats,
-		EnableProfile:            opts.EnableProfile,
-		EnableShards:             opts.EnableShards,
-		EnableFCV:                opts.EnableFCV,
-		EnablePBMMetrics:         opts.EnablePBM,
+		DisableDefaultRegistry:         !opts.EnableExporterMetrics,
+		EnableDiagnosticData:           opts.EnableDiagnosticData,
+		EnableDiagnosticDataHistograms: opts.EnableDiagnosticDataHistograms,
+		EnableReplicasetStatus:         opts.EnableReplicasetStatus,
+		EnableReplicasetConfig:         opts.EnableReplicasetConfig,
+		EnableCurrentopMetrics:         opts.EnableCurrentopMetrics,
+		EnableTopMetrics:               opts.EnableTopMetrics,
+		EnableDBStats:                  opts.EnableDBStats,
+		EnableDBStatsFreeStorage:       opts.EnableDBStatsFreeStorage,
+		EnableIndexStats:               opts.EnableIndexStats,
+		EnableCollStats:                opts.EnableCollStats,
+		EnableProfile:                  opts.EnableProfile,
+		EnableShards:                   opts.EnableShards,
+		EnableFCV:                      opts.EnableFCV,
+		EnablePBMMetrics:               opts.EnablePBM,
 
 		EnableOverrideDescendingIndex: opts.EnableOverrideDescendingIndex,
 
@@ -590,8 +506,9 @@ func flagWalk(ctx *kong.Context, walkFunc func(string, string, *kong.Flag, bool)
 }
 
 func overrideFlags(ctx *kong.Context, cfg *ini.File) {
+	applied := make(map[string]bool)
 	flagWalk(ctx, func(section, key string, flag *kong.Flag, set bool) {
-		if set {
+		if set || applied[flag.Name] {
 			return
 		}
 
@@ -599,15 +516,18 @@ func overrideFlags(ctx *kong.Context, cfg *ini.File) {
 			return
 		}
 
+		applied[flag.Name] = true
 		switch flag.Value.Target.Kind() {
 		case reflect.Slice:
 			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).ValueWithShadows()))
 		case reflect.Bool:
 			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).MustBool(flag.Value.Target.Bool())))
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Float32, reflect.Int64:
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).MustInt64(flag.Value.Target.Int())).Convert(flag.Value.Target.Type()))
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).MustUint64(flag.Value.Target.Uint())).Convert(flag.Value.Target.Type()))
+		case reflect.Float32, reflect.Float64:
+			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).MustFloat64(flag.Value.Target.Float())).Convert(flag.Value.Target.Type()))
 		default:
 			flag.Apply(reflect.ValueOf(cfg.Section(section).Key(key).Value()).Convert(flag.Value.Target.Type()))
 		}
