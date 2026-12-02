@@ -1,6 +1,6 @@
 module github.com/shatteredsilicon/mongodb_exporter
 
-go 1.27.3
+go 1.27.4
 
 godebug multipathtcp=0
 
@@ -28,7 +28,7 @@ require (
 	github.com/golang/snappy v0.0.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jpillora/backoff v1.0.0 // indirect
-	github.com/klauspost/compress v1.19.2 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/mdlayher/socket v0.4.1 // indirect
 	github.com/mdlayher/vsock v1.2.1 // indirect
 	github.com/montanaflynn/stats v0.7.1 // indirect
