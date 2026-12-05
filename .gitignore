@@ -13,3 +13,4 @@ mongodb_exporter
 .DS_Store
 
 vendor/
+CLAUDE.md

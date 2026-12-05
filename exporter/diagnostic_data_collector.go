@@ -39,10 +39,12 @@ type diagnosticDataCollector struct {
 
 	compatibleMode bool
 	topologyInfo   labelsGetter
+
+	enableHistograms bool
 }
 
 // newDiagnosticDataCollector creates a collector for diagnostic information.
-func newDiagnosticDataCollector(ctx context.Context, client *mongo.Client, logger *slog.Logger, compatible bool, topology labelsGetter, buildInfo buildInfo) *diagnosticDataCollector {
+func newDiagnosticDataCollector(ctx context.Context, client *mongo.Client, logger *slog.Logger, compatible bool, topology labelsGetter, buildInfo buildInfo, enableHistograms bool) *diagnosticDataCollector {
 	logger = logger.With("component", "diagnosticDataCollector")
 	nodeType, err := getNodeType(ctx, client)
 	if err != nil {
@@ -60,6 +62,8 @@ func newDiagnosticDataCollector(ctx context.Context, client *mongo.Client, logge
 
 		compatibleMode: compatible,
 		topologyInfo:   topology,
+
+		enableHistograms: enableHistograms,
 	}
 }
 
@@ -99,14 +103,16 @@ func (d *diagnosticDataCollector) collect(ch chan<- prometheus.Metric) {
 
 		if m == nil || m["data"] == nil {
 			logger.Error("cannot run getDiagnosticData: response is empty")
+			return
 		}
 
-		var ok bool
-		m, ok = m["data"].(bson.M)
+		data, ok := m["data"].(bson.M)
 		if !ok {
 			err = errors.Wrapf(errUnexpectedDataType, "%T for data field", m["data"])
 			logger.Error("cannot decode getDiagnosticData", "error", err)
+			return
 		}
+		m = data
 
 		logger.Debug("getDiagnosticData result")
 		debugResult(logger, m)
@@ -126,7 +132,7 @@ func (d *diagnosticDataCollector) collect(ch chan<- prometheus.Metric) {
 			m = b
 		}
 
-		metrics = makeMetrics("", m, d.topologyInfo.baseLabels(), d.compatibleMode)
+		metrics = makeMetricsWithHistograms("", m, d.topologyInfo.baseLabels(), d.compatibleMode, d.enableHistograms)
 		metrics = append(metrics, locksMetrics(logger, m)...)
 
 		securityMetric, err := d.getSecurityMetricFromLineOptions(client)
@@ -196,8 +202,8 @@ func (d *diagnosticDataCollector) getSecurityMetricFromLineOptions(client *mongo
 }
 
 func (d *diagnosticDataCollector) retrieveSecurityEncryptionMetric(securityOptions bson.M) (prometheus.Metric, error) {
-	_, ok := securityOptions["enableEncryption"]
-	if !ok {
+	enabled, ok := securityOptions["enableEncryption"].(bool)
+	if !ok || !enabled {
 		return nil, nil
 	}
 

@@ -24,11 +24,33 @@ import (
 )
 
 func TestRedactMongoUri(t *testing.T) {
-	uri := "mongodb://mongodb_exporter:s3cr3tpassw0rd@localhost:27017"
-	expected := "mongodb://****:****@localhost:27017"
-	actual := RedactMongoUri(uri)
-	if expected != actual {
-		t.Errorf("%q != %q", expected, actual)
+	tests := []struct {
+		name     string
+		uri      string
+		expected string
+	}{
+		{
+			name:     "standard mongodb URI with credentials",
+			uri:      "mongodb://mongodb_exporter:s3cr3tpassw0rd@localhost:27017",
+			expected: "mongodb://****:****@localhost:27017",
+		},
+		{
+			name:     "mongodb+srv URI with credentials",
+			uri:      "mongodb+srv://mongodb_exporter:s3cr3tpassw0rd@cluster.example.com/admin",
+			expected: "mongodb+srv://****:****@cluster.example.com",
+		},
+		{
+			name:     "URI with @ in query param and no auth",
+			uri:      "mongodb://localhost:27017/admin?appName=user@host",
+			expected: "mongodb://localhost:27017/admin?appName=user@host",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			actual := RedactMongoUri(tc.uri)
+			assert.Equal(t, tc.expected, actual)
+		})
 	}
 }
 

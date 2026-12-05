@@ -28,6 +28,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/exporter-toolkit/web"
+
+	"github.com/shatteredsilicon/mongodb_exporter/internal/redact"
 )
 
 // ServerMap stores http handlers for each host
@@ -120,7 +122,11 @@ func OverallTargetsHandler(exporters []*Exporter, logger *slog.Logger) http.Hand
 		filters := r.URL.Query()["collect[]"]
 
 		for _, e := range exporters {
-			ctx, cancel := context.WithTimeout(r.Context(), time.Duration(seconds)*time.Second)
+			timeoutSeconds := seconds
+			if adjusted := seconds - e.opts.TimeoutOffset; adjusted > 0 {
+				timeoutSeconds = adjusted
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSeconds)*time.Second)
 			defer cancel()
 
 			requestOpts := GetRequestOpts(filters, e.opts)
@@ -178,7 +184,10 @@ func buildServerMap(exporters []*Exporter, log *slog.Logger) ServerMap {
 		if parsedURL, err := url.Parse(e.opts.URI); err == nil {
 			servers[parsedURL.Host] = e.Handler()
 		} else {
-			log.Error("Unable to parse provided address as url", "address", e.opts.URI, "error", err)
+			// The parse error is not logged: it quotes the URI cut short at the byte url.Parse
+			// choked on, and when that byte is "?" or "#" from the password, the quote keeps the
+			// part before.
+			log.Error("Unable to parse provided address as url", "address", redact.MongoURI(e.opts.URI))
 		}
 	}
 

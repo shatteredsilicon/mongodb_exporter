@@ -44,27 +44,31 @@ privileges: [
        { resource: { db: "admin", collection: "pbmBackups" }, actions: [ "find" ] },
        { resource: { db: "admin", collection: "pbmAgents" }, actions: [ "find" ] },
        { resource: { db: "admin", collection: "pbmConfig" }, actions: [ "find" ] },
+       { resource: { db: "admin", collection: "pbmRestores" }, actions: [ "find" ] },
+       { resource: { db: "admin", collection: "pbmPITRChunks" }, actions: [ "find" ] },
        ...
 ],
 ```
 However, this is not recommended as the list of internal collections may change in future releases.
+The restore metrics, for example, need `find` on `pbmRestores`, which earlier versions of the exporter didn't read: without it,
+they are missing and the exporter logs a warning on each scrape.
 
 More info about roles in MongoDB [documentation](https://docs.mongodb.com/manual/reference/built-in-roles/#mongodb-authrole-clusterMonitor).
 
 #### Example
 ```sh
-mongodb_exporter_linux_amd64/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001
+build/mongodb_exporter_linux_amd64_v1/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001
 ```
 
 #### MongoDB Authentication
 You can supply the mongodb user/password direct in the `--mongodb.uri=` like `--mongodb.uri=mongodb://user:pass@127.0.0.1:17001`, you can also supply the mongodb user/password with `--mongodb.user=`, `--mongodb.password=`
 but the user and password info will be leaked via `ps` or `top` command, for security issue, you can use `MONGODB_USER` and `MONGODB_PASSWORD` env variable to set user/password for given uri
 ```sh
-MONGODB_USER=XXX MONGODB_PASSWORD=YYY mongodb_exporter_linux_amd64/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
+MONGODB_USER=XXX MONGODB_PASSWORD=YYY build/mongodb_exporter_linux_amd64_v1/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
 # or
 export MONGODB_USER=XXX
 export MONGODB_PASSWORD=YYY
-mongodb_exporter_linux_amd64/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
+build/mongodb_exporter_linux_amd64_v1/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
 ```
 
 #### Multi-target support
@@ -99,7 +103,7 @@ mongodb_up{instance="host2:27016"} 1
 `--mongodb.collstats-colls` receives a list of databases and collections to monitor using collstats.
 Usage example: `--mongodb.collstats-colls=database1.collection1,database2.collection2`
 ```sh
-mongodb_exporter_linux_amd64/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
+build/mongodb_exporter_linux_amd64_v1/mongodb_exporter --mongodb.uri=mongodb://127.0.0.1:17001 --mongodb.collstats-colls=db1.c1,db2.c2
 ```
 #### Enabling compatibility mode.
 When compatibility mode is enabled by the `--compatible-mode`, the exporter will expose all new metrics with the new naming and labeling schema and at the same time will expose metrics in the version 1 compatible way.

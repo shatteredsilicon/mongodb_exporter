@@ -202,6 +202,9 @@ func sumMetrics(m bson.M, paths [][]string) (float64, error) {
 		if err != nil {
 			return 0, errors.Wrapf(errInvalidMetricValue, "%v", v)
 		}
+		if f == nil {
+			continue
+		}
 
 		total += *f
 	}
@@ -510,13 +513,13 @@ var conversions = []conversion{
 	// the 2 metrics bellow have the same prefix.
 	{
 		oldName:     "mongodb_mongod_wiredtiger_cache_bytes",
-		prefix:      "mongodb_ss_wt_cache_bytes",
+		prefix:      "mongodb_ss_wt_cache",
 		suffixLabel: "type",
 		suffixMapping: map[string]string{
-			"currently_in_the_cache":                                 "total",
+			"bytes_currently_in_the_cache":                           "total",
 			"tracked_dirty_bytes_in_the_cache":                       "dirty",
-			"tracked_bytes_belonging_to_internal_pages_in_the_cache": " internal_pages",
-			"tracked_bytes_belonging_to_leaf_pages_in_the_cache":     "internal_pages",
+			"tracked_bytes_belonging_to_internal_pages_in_the_cache": "internal_pages",
+			"tracked_bytes_belonging_to_leaf_pages_in_the_cache":     "leaf_pages",
 		},
 	},
 	{
@@ -690,7 +693,7 @@ var lockMetrics = []lockMetric{
 	{
 		name:   "mongodb_ss_locks_acquireCount",
 		path:   []string{"serverStatus", "locks", "ParallelBatchWriterMode", "acquireCount", "w"},
-		labels: map[string]string{"lock_mode": "w", "resource": "ReplicationStateTransition"},
+		labels: map[string]string{"lock_mode": "w", "resource": "ParallelBatchWriterMode"},
 	},
 	{
 		name:   "mongodb_ss_locks_acquireCount",
@@ -699,7 +702,7 @@ var lockMetrics = []lockMetric{
 	},
 	{
 		name:   "mongodb_ss_locks_acquireWaitCount",
-		path:   []string{"serverStatus", "locks", "ReplicationStateTransition", "acquireCount", "W"},
+		path:   []string{"serverStatus", "locks", "ReplicationStateTransition", "acquireWaitCount", "W"},
 		labels: map[string]string{"lock_mode": "W", "resource": "ReplicationStateTransition"},
 	},
 	{
@@ -1178,7 +1181,7 @@ func chunksBalancerRunning(ctx context.Context, client *mongo.Client) (prometheu
 	}
 
 	value := float64(0)
-	if !m.InBalancerRound {
+	if m.InBalancerRound {
 		value = 1
 	}
 
@@ -1340,11 +1343,11 @@ func getDatabaseStatList(ctx context.Context, client *mongo.Client, l *slog.Logg
 	l.Debug("getting stats for databases", "databases", dbNames)
 	for _, db := range dbNames {
 		dbStatus := databaseStatus{}
-		r := client.Database(db).RunCommand(context.TODO(), bson.D{{Key: "dbStats", Value: 1}, {Key: "scale", Value: 1}})
+		r := client.Database(db).RunCommand(ctx, bson.D{{Key: "dbStats", Value: 1}, {Key: "scale", Value: 1}})
 		err := r.Decode(&dbStatus)
 		if err != nil {
-			l.Error("Failed to get database status", "error", err)
-			return nil
+			l.Error("Failed to get database status", "database", db, "error", err)
+			continue
 		}
 		dbStatList.Members = append(dbStatList.Members, dbStatus)
 	}

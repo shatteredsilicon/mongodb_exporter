@@ -19,6 +19,7 @@ package exporter
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -54,21 +55,23 @@ type Opts struct {
 	DiscoveringMode        bool
 	GlobalConnPool         bool
 	TLSConfig              *tls.Config
+	TimeoutOffset          int
 
-	CollectAll               bool
-	EnableDBStats            bool
-	EnableDBStatsFreeStorage bool
-	EnableDiagnosticData     bool
-	EnableReplicasetStatus   bool
-	EnableReplicasetConfig   bool
-	EnableCurrentopMetrics   bool
-	EnableTopMetrics         bool
-	EnableIndexStats         bool
-	EnableCollStats          bool
-	EnableProfile            bool
-	EnableShards             bool
-	EnableFCV                bool // Feature Compatibility Version.
-	EnablePBMMetrics         bool
+	CollectAll                     bool
+	EnableDBStats                  bool
+	EnableDBStatsFreeStorage       bool
+	EnableDiagnosticData           bool
+	EnableDiagnosticDataHistograms bool
+	EnableReplicasetStatus         bool
+	EnableReplicasetConfig         bool
+	EnableCurrentopMetrics         bool
+	EnableTopMetrics               bool
+	EnableIndexStats               bool
+	EnableCollStats                bool
+	EnableProfile                  bool
+	EnableShards                   bool
+	EnableFCV                      bool // Feature Compatibility Version.
+	EnablePBMMetrics               bool
 
 	EnableOverrideDescendingIndex bool
 
@@ -88,8 +91,8 @@ type Opts struct {
 }
 
 var (
-	errCannotHandleType   = fmt.Errorf("don't know how to handle data type")
-	errUnexpectedDataType = fmt.Errorf("unexpected data type")
+	errCannotHandleType   = errors.New("don't know how to handle data type")
+	errUnexpectedDataType = errors.New("unexpected data type")
 )
 
 const (
@@ -117,9 +120,16 @@ func New(opts *Opts) *Exporter {
 	}
 	// Try initial connect. Connection will be retried with every scrape.
 	go func() {
-		_, err := exp.getClient(ctx)
+		client, err := exp.getClient(ctx)
 		if err != nil {
 			exp.logger.Error("Cannot connect to MongoDB", "error", err)
+		}
+
+		if !exp.opts.GlobalConnPool && client != nil {
+			err := client.Disconnect(ctx)
+			if err != nil {
+				exp.logger.Error("Cannot disconnect client", "error", err)
+			}
 		}
 	}()
 
@@ -133,7 +143,7 @@ func (e *Exporter) getTotalCollectionsCount() int {
 	return e.totalCollectionsCount
 }
 
-func (e *Exporter) makeRegistry(ctx context.Context, client *mongo.Client, topologyInfo labelsGetter, requestOpts Opts) *prometheus.Registry {
+func (e *Exporter) makeRegistry(ctx context.Context, client *mongo.Client, topologyInfo labelsGetter, opts Opts) *prometheus.Registry {
 	registry := prometheus.NewRegistry()
 
 	nodeType, err := getNodeType(ctx, client)
@@ -143,7 +153,12 @@ func (e *Exporter) makeRegistry(ctx context.Context, client *mongo.Client, topol
 
 	dbBuildInfo, err := retrieveMongoDBBuildInfo(ctx, client, e.logger.With("component", "buildInfo"))
 	if err != nil {
-		e.logger.Warn("Registry - Cannot get MongoDB buildInfo", "error", err)
+		// Since MongoDB 8.1 buildInfo requires authentication, which arbiters can't provide.
+		if nodeType == typeArbiter {
+			e.logger.Debug("Registry - Cannot get MongoDB buildInfo", "error", err)
+		} else {
+			e.logger.Warn("Registry - Cannot get MongoDB buildInfo", "error", err)
+		}
 	}
 
 	gc := newGeneralCollector(ctx, client, nodeType, e.opts.Logger)
@@ -151,116 +166,115 @@ func (e *Exporter) makeRegistry(ctx context.Context, client *mongo.Client, topol
 
 	// Enable collectors like collstats and indexstats depending on the number of collections
 	// present in the database.
-	limitsOk := false
-	if e.opts.CollStatsLimit <= 0 || // Unlimited
-		e.getTotalCollectionsCount() <= e.opts.CollStatsLimit {
-		limitsOk = true
-	}
+	limitsOk := e.opts.CollStatsLimit <= 0 || // Unlimited
+		e.getTotalCollectionsCount() <= e.opts.CollStatsLimit
 
-	if e.opts.CollectAll {
+	opts.DiscoveringMode = opts.DiscoveringMode || e.opts.DiscoveringMode
+	if opts.CollectAll {
 		if len(e.opts.CollStatsNamespaces) == 0 {
-			e.opts.DiscoveringMode = true
+			opts.DiscoveringMode = true
 		}
-		e.opts.EnableDiagnosticData = true
-		e.opts.EnableDBStats = true
-		e.opts.EnableDBStatsFreeStorage = true
-		e.opts.EnableCollStats = true
-		e.opts.EnableTopMetrics = true
-		e.opts.EnableReplicasetStatus = true
-		e.opts.EnableReplicasetConfig = true
-		e.opts.EnableIndexStats = true
-		e.opts.EnableCurrentopMetrics = true
-		e.opts.EnableProfile = true
-		e.opts.EnableShards = true
-		e.opts.EnableFCV = true
-		e.opts.EnablePBMMetrics = true
+		opts.EnableDiagnosticData = true
+		opts.EnableDiagnosticDataHistograms = true
+		opts.EnableDBStats = true
+		opts.EnableDBStatsFreeStorage = true
+		opts.EnableCollStats = true
+		opts.EnableTopMetrics = true
+		opts.EnableReplicasetStatus = true
+		opts.EnableReplicasetConfig = true
+		opts.EnableIndexStats = true
+		opts.EnableCurrentopMetrics = true
+		opts.EnableProfile = true
+		opts.EnableShards = true
+		opts.EnableFCV = true
+		opts.EnablePBMMetrics = true
 	}
 
 	// arbiter only have isMaster privileges
 	if nodeType == typeArbiter {
-		e.opts.EnableDBStats = false
-		e.opts.EnableDBStatsFreeStorage = false
-		e.opts.EnableCollStats = false
-		e.opts.EnableTopMetrics = false
-		e.opts.EnableReplicasetStatus = false
-		e.opts.EnableIndexStats = false
-		e.opts.EnableCurrentopMetrics = false
-		e.opts.EnableProfile = false
-		e.opts.EnableShards = false
-		e.opts.EnableFCV = false
-		e.opts.EnablePBMMetrics = false
+		opts.EnableDBStats = false
+		opts.EnableDBStatsFreeStorage = false
+		opts.EnableCollStats = false
+		opts.EnableTopMetrics = false
+		opts.EnableReplicasetStatus = false
+		opts.EnableIndexStats = false
+		opts.EnableCurrentopMetrics = false
+		opts.EnableProfile = false
+		opts.EnableShards = false
+		opts.EnableFCV = false
+		opts.EnablePBMMetrics = false
 	}
 
 	// If we manually set the collection names we want or auto discovery is set.
-	if (len(e.opts.CollStatsNamespaces) > 0 || e.opts.DiscoveringMode) && e.opts.EnableCollStats && limitsOk && requestOpts.EnableCollStats {
+	if (len(e.opts.CollStatsNamespaces) > 0 || opts.DiscoveringMode) && opts.EnableCollStats && limitsOk {
 		cc := newCollectionStatsCollector(ctx, client, e.opts.Logger,
-			e.opts.DiscoveringMode,
+			opts.DiscoveringMode,
 			topologyInfo, e.opts.CollStatsNamespaces, e.opts.CollStatsEnableDetails)
 		registry.MustRegister(cc)
 	}
 
 	// If we manually set the collection names we want or auto discovery is set.
-	if (len(e.opts.IndexStatsCollections) > 0 || e.opts.DiscoveringMode) && e.opts.EnableIndexStats && limitsOk && requestOpts.EnableIndexStats {
+	if (len(e.opts.IndexStatsCollections) > 0 || opts.DiscoveringMode) && opts.EnableIndexStats && limitsOk {
 		ic := newIndexStatsCollector(ctx, client, e.opts.Logger,
-			e.opts.DiscoveringMode, e.opts.EnableOverrideDescendingIndex,
+			opts.DiscoveringMode, e.opts.EnableOverrideDescendingIndex,
 			topologyInfo, e.opts.IndexStatsCollections)
 		registry.MustRegister(ic)
 	}
 
-	if e.opts.EnableDiagnosticData && requestOpts.EnableDiagnosticData {
+	if opts.EnableDiagnosticData {
 		ddc := newDiagnosticDataCollector(ctx, client, e.opts.Logger,
-			e.opts.CompatibleMode, topologyInfo, dbBuildInfo)
+			e.opts.CompatibleMode, topologyInfo, dbBuildInfo, opts.EnableDiagnosticDataHistograms)
 		registry.MustRegister(ddc)
 	}
 
-	if e.opts.EnableDBStats && limitsOk && requestOpts.EnableDBStats {
+	if opts.EnableDBStats && limitsOk {
 		cc := newDBStatsCollector(ctx, client, e.opts.Logger,
-			e.opts.CompatibleMode, topologyInfo, nil, e.opts.EnableDBStatsFreeStorage)
+			e.opts.CompatibleMode, topologyInfo, nil, opts.EnableDBStatsFreeStorage)
 		registry.MustRegister(cc)
 	}
 
-	if e.opts.EnableCurrentopMetrics && nodeType != typeMongos && requestOpts.EnableCurrentopMetrics {
+	if opts.EnableCurrentopMetrics && nodeType != typeMongos {
 		coc := newCurrentopCollector(ctx, client, e.opts.Logger,
 			e.opts.CompatibleMode, topologyInfo, e.opts.CurrentOpSlowTime)
 		registry.MustRegister(coc)
 	}
 
-	if e.opts.EnableProfile && nodeType != typeMongos && limitsOk && requestOpts.EnableProfile && e.opts.ProfileTimeTS != 0 {
+	if opts.EnableProfile && nodeType != typeMongos && limitsOk && e.opts.ProfileTimeTS != 0 {
 		pc := newProfileCollector(ctx, client, e.opts.Logger,
 			e.opts.CompatibleMode, topologyInfo, e.opts.ProfileTimeTS)
 		registry.MustRegister(pc)
 	}
 
-	if e.opts.EnableTopMetrics && nodeType != typeMongos && limitsOk && requestOpts.EnableTopMetrics {
+	if opts.EnableTopMetrics && nodeType != typeMongos && limitsOk {
 		tc := newTopCollector(ctx, client, e.opts.Logger, topologyInfo)
 		registry.MustRegister(tc)
 	}
 
 	// replSetGetStatus is not supported through mongos.
-	if e.opts.EnableReplicasetStatus && nodeType != typeMongos && requestOpts.EnableReplicasetStatus {
+	if opts.EnableReplicasetStatus && nodeType != typeMongos {
 		rsgsc := newReplicationSetStatusCollector(ctx, client, e.opts.Logger,
 			e.opts.CompatibleMode, topologyInfo)
 		registry.MustRegister(rsgsc)
 	}
 
 	// replSetGetStatus is not supported through mongos.
-	if e.opts.EnableReplicasetConfig && nodeType != typeMongos && requestOpts.EnableReplicasetConfig {
+	if opts.EnableReplicasetConfig && nodeType != typeMongos {
 		rsgsc := newReplicationSetConfigCollector(ctx, client, e.opts.Logger,
 			e.opts.CompatibleMode, topologyInfo)
 		registry.MustRegister(rsgsc)
 	}
-	if e.opts.EnableShards && nodeType == typeMongos && requestOpts.EnableShards {
+	if opts.EnableShards && nodeType == typeMongos {
 		sc := newShardsCollector(ctx, client, e.opts.Logger, e.opts.CompatibleMode)
 		registry.MustRegister(sc)
 	}
 
-	if e.opts.EnableFCV && nodeType != typeMongos {
+	if opts.EnableFCV && nodeType != typeMongos {
 		fcvc := newFeatureCompatibilityCollector(ctx, client, e.opts.Logger)
 		registry.MustRegister(fcvc)
 	}
 
-	if e.opts.EnablePBMMetrics && requestOpts.EnablePBMMetrics {
-		pbmc := newPbmCollector(ctx, client, e.opts.URI, e.opts.Logger)
+	if opts.EnablePBMMetrics {
+		pbmc := newPbmCollector(ctx, client, e.opts.URI, e.opts.ConnectTimeoutMS, e.opts.Logger)
 		registry.MustRegister(pbmc)
 	}
 
@@ -315,6 +329,9 @@ func (e *Exporter) Handler() http.Handler {
 			} else {
 				e.logger.Info("Invalid X-Prometheus-Scrape-Timeout-Seconds header", "error", err)
 			}
+		}
+		if adjusted := seconds - float64(e.opts.TimeoutOffset); adjusted > 0 {
+			seconds = adjusted
 		}
 
 		var client *mongo.Client
@@ -391,12 +408,16 @@ func GetRequestOpts(filters []string, defaultOpts *Opts) Opts {
 		switch filter {
 		case "diagnosticdata":
 			requestOpts.EnableDiagnosticData = true
+		case "diagnosticdata-histograms":
+			requestOpts.EnableDiagnosticDataHistograms = true
 		case "replicasetstatus":
 			requestOpts.EnableReplicasetStatus = true
 		case "replicasetconfig":
 			requestOpts.EnableReplicasetConfig = true
 		case "dbstats":
 			requestOpts.EnableDBStats = true
+		case "dbstatsfreestorage":
+			requestOpts.EnableDBStatsFreeStorage = true
 		case "topmetrics":
 			requestOpts.EnableTopMetrics = true
 		case "currentopmetrics":
@@ -434,8 +455,8 @@ func connect(ctx context.Context, opts *Opts) (*mongo.Client, error) {
 		clientOpts.SetServerSelectionTimeout(connectTimeout)
 	}
 
-	if clientOpts.TLSConfig != nil {
-		clientOpts.SetTLSConfig(clientOpts.TLSConfig)
+	if opts.TLSConfig != nil {
+		clientOpts.SetTLSConfig(opts.TLSConfig)
 	}
 
 	client, err := mongo.Connect(ctx, clientOpts)
@@ -443,7 +464,8 @@ func connect(ctx context.Context, opts *Opts) (*mongo.Client, error) {
 		return nil, fmt.Errorf("invalid MongoDB options: %w", err)
 	}
 
-	if err = client.Ping(ctx, nil); err != nil {
+	err = client.Ping(ctx, nil)
+	if err != nil {
 		// Ping failed. Close background connections. Error is ignored since the ping error is more relevant.
 		_ = client.Disconnect(ctx)
 

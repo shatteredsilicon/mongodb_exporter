@@ -46,6 +46,7 @@ func (h *httpErrorLogger) Println(v ...any) {
 				for i, err := range multiErr {
 					h.logger.Error(msg, "error", err, "total_errors", errCount, "error_no", i)
 				}
+				return
 			}
 		}
 	}

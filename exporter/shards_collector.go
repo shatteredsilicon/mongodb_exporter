@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -153,7 +154,7 @@ func (d *shardsCollector) getCollectionsForDBName(database string) []primitive.M
 	logger := d.base.logger
 
 	cursor := client.Database("config").Collection("collections")
-	rs, err := cursor.Find(d.ctx, bson.M{"_id": bson.M{"$regex": fmt.Sprintf("^%s.", database), "$options": "i"}})
+	rs, err := cursor.Find(d.ctx, bson.M{"_id": bson.M{"$regex": fmt.Sprintf("^%s\\.", regexp.QuoteMeta(database))}})
 	if err != nil {
 		logger.Error("cannot find _id with database prefix", "database", database, "error", err)
 		return nil
@@ -177,8 +178,11 @@ func (d *shardsCollector) getChunksForCollection(row primitive.M) []bson.M {
 		}
 	} else {
 		if id, ok := row["_id"]; ok {
-			chunksMatchPredicate = bson.M{"_id": id}
+			chunksMatchPredicate = bson.M{"ns": id}
 		}
+	}
+	if chunksMatchPredicate == nil {
+		return nil
 	}
 
 	aggregation := bson.A{
@@ -191,14 +195,14 @@ func (d *shardsCollector) getChunksForCollection(row primitive.M) []bson.M {
 	client := d.base.client
 	logger := d.base.logger
 
-	cur, err := client.Database("config").Collection("chunks").Aggregate(context.Background(), aggregation)
+	cur, err := client.Database("config").Collection("chunks").Aggregate(d.ctx, aggregation)
 	if err != nil {
 		logger.Error("cannot get $shards cursor for collection config.chunks", "error", err)
 		return nil
 	}
 
 	var chunks []bson.M
-	err = cur.All(context.Background(), &chunks)
+	err = cur.All(d.ctx, &chunks)
 	if err != nil {
 		logger.Error("cannot decode $shards for collection config.chunks", "error", err)
 		return nil
