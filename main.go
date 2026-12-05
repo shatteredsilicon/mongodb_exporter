@@ -18,6 +18,8 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -162,6 +164,9 @@ func main() {
 				ctx.Fatalf("Can't connect to MongoDB: %s", redact.Error(err))
 			}
 			buildInfos[serverIdx], err = shared.TestConnection(context.Background(), client)
+			if err != nil {
+				ctx.Fatalf("Failed to test the connection: %s", redact.Error(err))
+			}
 			client.Disconnect(context.Background())
 		}
 		if len(buildInfos) > 0 {
@@ -419,9 +424,7 @@ func buildExporterOpts(opts GlobalFlags, uri string, log *slog.Logger) *exporter
 
 	var tlsConfig *tls.Config
 	if opts.TLS {
-		tlsConfig = &tls.Config{
-			InsecureSkipVerify: opts.TLSDisableHostnameValidation,
-		}
+		tlsConfig = &tls.Config{}
 		if len(opts.TLSCA) > 0 {
 			ca, err := shared.LoadCaFrom(opts.TLSCA)
 			if err != nil {
@@ -437,6 +440,27 @@ func buildExporterOpts(opts GlobalFlags, uri string, log *slog.Logger) *exporter
 				os.Exit(1)
 			}
 			tlsConfig.Certificates = []tls.Certificate{certificates}
+		}
+		if opts.TLSDisableHostnameValidation {
+			rootCAs := tlsConfig.RootCAs        // nil => system trust pool
+			tlsConfig.InsecureSkipVerify = true // skip default verification...
+			// ...and replace it with chain verification that ignores the hostname.
+			tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return errors.New("server presented no certificate")
+				}
+				opts := x509.VerifyOptions{
+					Roots:         rootCAs,
+					Intermediates: x509.NewCertPool(),
+					KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+					// DNSName intentionally empty: no hostname check.
+				}
+				for _, cert := range cs.PeerCertificates[1:] {
+					opts.Intermediates.AddCert(cert)
+				}
+				_, err := cs.PeerCertificates[0].Verify(opts)
+				return err
+			}
 		}
 	}
 
